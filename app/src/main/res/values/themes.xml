@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.MultiHost" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+    <color name="window_background">#0F1218</color>
+    <color name="icon_background">#1D4ED8</color>
+</resources>
