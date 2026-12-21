@@ -111,7 +111,7 @@ class FileManagerViewModel @Inject constructor(
         message = null
         viewModelScope.launch {
             try {
-                remote.use(accountId, operation)
+                remote.use(accountId, block = operation)
                 remote.log(accountId, action, description)
                 selected = emptySet()
             } catch (e: CancellationException) {

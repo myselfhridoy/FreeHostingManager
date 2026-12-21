@@ -7,16 +7,18 @@ import com.multihost.manager.domain.model.Protocol
 import com.multihost.manager.ftp.client.FtpConnection
 import com.multihost.manager.ftp.client.FtpException
 import com.multihost.manager.ftp.client.FtpSecurity
+import com.multihost.manager.ftp.client.FtpSession
 import com.multihost.manager.ftp.client.FtpSettings
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Opens a fresh connection for a saved account and writes remote operations to the activity log. */
+/** Connects to a saved account and writes remote operations to the activity log. */
 @Singleton
 class RemoteAccess @Inject constructor(
     database: AppDatabase,
@@ -24,7 +26,14 @@ class RemoteAccess @Inject constructor(
 ) {
     private val dao = database.hostingDao()
 
-    suspend fun <T> use(accountId: Long, block: (FtpConnection) -> T): T = withContext(Dispatchers.IO) {
+    // Browsing and transfers use separate sessions, so a long upload does not block the folder view.
+    private val sessions = ConcurrentHashMap<Pair<Long, Boolean>, Pair<Long, FtpSession>>()
+
+    suspend fun <T> use(
+        accountId: Long,
+        forTransfer: Boolean = false,
+        block: (FtpConnection) -> T,
+    ): T = withContext(Dispatchers.IO) {
         val account = dao.account(accountId) ?: throw FtpException("Account not found")
         val security = when (Protocol.valueOf(account.protocol)) {
             Protocol.FTP -> FtpSecurity.NONE
@@ -40,10 +49,12 @@ class RemoteAccess @Inject constructor(
             credentials.read(account.encryptedCredentialReference),
             security,
         )
-        FtpConnection(settings).use {
-            it.connect()
-            block(it)
-        }
+        // An edited account (new updatedAt) gets a new session.
+        val entry = sessions.compute(accountId to forTransfer) { _, old ->
+            if (old != null && old.first == account.updatedAt) old
+            else account.updatedAt to FtpSession(settings)
+        }!!
+        entry.second.use(block)
     }
 
     suspend fun log(accountId: Long, action: String, description: String, success: Boolean = true) {

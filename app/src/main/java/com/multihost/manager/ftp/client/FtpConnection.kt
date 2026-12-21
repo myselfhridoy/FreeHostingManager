@@ -3,6 +3,9 @@ package com.multihost.manager.ftp.client
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.util.UUID
 import javax.net.ssl.TrustManagerFactory
@@ -70,33 +73,61 @@ class FtpConnection(private val settings: FtpSettings) : AutoCloseable {
     }
 
     fun connect() {
-        client.connectTimeout = TIMEOUT_MS
+        client.connectTimeout = CONNECT_TIMEOUT_MS
         client.defaultTimeout = TIMEOUT_MS
         client.controlEncoding = "UTF-8"
         client.listHiddenFiles = true
-        client.connect(settings.host, settings.port)
+        step("connecting to the server") {
+            if (settings.security == FtpSecurity.NONE) {
+                // Some free hosts serve FTP over IPv4 only, so try an IPv4 address first.
+                val addresses = InetAddress.getAllByName(settings.host)
+                val address = addresses.firstOrNull { it is Inet4Address } ?: addresses.first()
+                client.connect(address, settings.port)
+            } else {
+                // TLS certificate checks need the host name, not an address.
+                client.connect(settings.host, settings.port)
+            }
+        }
         check(FTPReply.isPositiveCompletion(client.replyCode), "Server refused the connection")
         client.soTimeout = TIMEOUT_MS
-        check(client.login(settings.username, settings.password), "Login failed")
-        (client as? FTPSClient)?.let {
-            it.execPBSZ(0)
-            it.execPROT("P")
-            check(FTPReply.isPositiveCompletion(it.replyCode), "Server refused an encrypted data channel")
+        step("logging in") {
+            check(client.login(settings.username, settings.password), "Login failed")
+            (client as? FTPSClient)?.let {
+                it.execPBSZ(0)
+                it.execPROT("P")
+                check(FTPReply.isPositiveCompletion(it.replyCode), "Server refused an encrypted data channel")
+            }
+            client.enterLocalPassiveMode()
+            client.setDataTimeout(java.time.Duration.ofMillis(TIMEOUT_MS.toLong()))
+            check(client.setFileType(FTP.BINARY_FILE_TYPE), "Binary mode was refused")
+            client.sendCommand("OPTS", "UTF8 ON")
         }
-        client.enterLocalPassiveMode()
-        client.setDataTimeout(java.time.Duration.ofMillis(TIMEOUT_MS.toLong()))
-        check(client.setFileType(FTP.BINARY_FILE_TYPE), "Binary mode was refused")
-        client.sendCommand("OPTS", "UTF8 ON")
     }
 
+    /** Cheap check before reusing a connection that has been idle. */
+    fun isAlive(): Boolean = client.isConnected && runCatching {
+        client.soTimeout = PING_TIMEOUT_MS
+        client.sendNoOp().also { client.soTimeout = TIMEOUT_MS }
+    }.getOrDefault(false)
+
     fun list(directory: String): List<RemoteEntry> {
-        check(client.changeWorkingDirectory(directory), "Cannot open folder")
-        val files = client.listFiles()
+        step("opening the folder") {
+            check(client.changeWorkingDirectory(directory), "Cannot open folder")
+        }
+        val files = step("reading the file list (data connection)") { client.listFiles() }
         check(FTPReply.isPositiveCompletion(client.replyCode), "Cannot list folder")
         return files.filterNotNull()
             .filter { it.name != "." && it.name != ".." }
             .map { RemoteEntry(it.name, it.isDirectory, it.size, it.timestamp?.timeInMillis) }
             .sortedWith(compareBy<RemoteEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
+    }
+
+    private fun <T> step(name: String, block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        // Commons Net sometimes wraps the timeout in a plain IOException.
+        if (e !is SocketTimeoutException && e.cause !is SocketTimeoutException) throw e
+        throw FtpException("The server did not respond while $name. Try another network or a VPN.")
     }
 
     fun exists(directory: String, name: String) = list(directory).any { it.name == name }
@@ -181,6 +212,11 @@ class FtpConnection(private val settings: FtpSettings) : AutoCloseable {
         sink.flush()
     }
 
+    /** Drops a broken connection without waiting for the server. */
+    fun discard() {
+        runCatching { client.disconnect() }
+    }
+
     override fun close() {
         if (client.isConnected) {
             runCatching { client.logout() }
@@ -198,6 +234,8 @@ class FtpConnection(private val settings: FtpSettings) : AutoCloseable {
     }
 
     private companion object {
-        const val TIMEOUT_MS = 30_000
+        const val CONNECT_TIMEOUT_MS = 30_000
+        const val TIMEOUT_MS = 60_000
+        const val PING_TIMEOUT_MS = 10_000
     }
 }

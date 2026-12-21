@@ -129,7 +129,7 @@ class TransferManager @Inject constructor(
             }
         }
         try {
-            remote.use(row.hostingAccountId) { connection ->
+            remote.use(row.hostingAccountId, forTransfer = true) { connection ->
                 if (id in cancelled) throw Cancelled()
                 if (download) {
                     val path = RemotePath.child(row.remotePath, row.fileName)
