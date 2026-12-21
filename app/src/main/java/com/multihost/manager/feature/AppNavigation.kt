@@ -27,6 +27,7 @@ import androidx.navigation.navArgument
 import com.multihost.manager.core.ui.ThemeMode
 import com.multihost.manager.feature.activity.ActivityScreen
 import com.multihost.manager.feature.dashboard.DashboardScreen
+import com.multihost.manager.feature.filemanager.FileManagerScreen
 import com.multihost.manager.feature.hosting.EditHostingScreen
 import com.multihost.manager.feature.hosting.HostingListScreen
 import com.multihost.manager.feature.settings.SettingsScreen
@@ -90,11 +91,20 @@ fun AppNavigation(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
                 )
             }
             composable(Tab.HOSTING.route) {
-                HostingListScreen(onEdit = { id -> navController.navigate("edit/$id") })
+                HostingListScreen(
+                    onEdit = { id -> navController.navigate("edit/$id") },
+                    onFiles = { id -> navController.navigate("files/$id") },
+                )
             }
             composable(Tab.TRANSFERS.route) { TransfersScreen() }
             composable(Tab.ACTIVITY.route) { ActivityScreen() }
             composable(Tab.SETTINGS.route) { SettingsScreen(themeMode, onThemeChange) }
+            composable(
+                route = "files/{accountId}",
+                arguments = listOf(navArgument("accountId") { type = NavType.LongType }),
+            ) {
+                FileManagerScreen(onBack = { navController.popBackStack() })
+            }
             composable(
                 route = "edit/{accountId}",
                 arguments = listOf(navArgument("accountId") { type = NavType.LongType }),

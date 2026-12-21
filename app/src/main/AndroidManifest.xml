@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- No INTERNET permission in Phase 1: the app does no networking yet. Added in Phase 2. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".MultiHostApp"
         android:allowBackup="false"

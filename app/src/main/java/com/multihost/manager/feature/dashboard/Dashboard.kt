@@ -77,7 +77,7 @@ fun DashboardScreen(
             }
             item {
                 Section("Connection status") {
-                    Text("Connection testing is not available in this version (planned for Phase 2).")
+                    Text("Use Test on an account. Results are recorded in Activity.")
                 }
             }
             item {

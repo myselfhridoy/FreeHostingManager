@@ -43,6 +43,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.multihost.manager.core.ui.EmptyState
+import com.multihost.manager.data.remote.RemoteAccess
+import com.multihost.manager.data.remote.userMessage
 import com.multihost.manager.domain.model.HostingAccount
 import com.multihost.manager.domain.repository.HostingRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -56,13 +58,31 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class HostingListViewModel @Inject constructor(
     private val repository: HostingRepository,
+    private val remote: RemoteAccess,
 ) : ViewModel() {
 
     /** null means still loading. */
     val accounts = repository.accounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null as List<HostingAccount>?)
 
+    /** Text for the snackbar: errors and connection test results. */
     val error = MutableStateFlow<String?>(null)
+
+    fun test(account: HostingAccount) {
+        viewModelScope.launch {
+            error.value = "Testing ${account.name}…"
+            try {
+                remote.use(account.id) { it.list(account.rootDirectory) }
+                remote.log(account.id, "Connection test", account.name)
+                error.value = "${account.name}: connection works"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                remote.log(account.id, "Connection test failed", account.name, success = false)
+                error.value = "${account.name}: ${e.userMessage()}"
+            }
+        }
+    }
 
     fun delete(id: Long) {
         viewModelScope.launch {
@@ -80,6 +100,7 @@ class HostingListViewModel @Inject constructor(
 @Composable
 fun HostingListScreen(
     onEdit: (Long) -> Unit,
+    onFiles: (Long) -> Unit,
     viewModel: HostingListViewModel = hiltViewModel(),
 ) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -91,7 +112,7 @@ fun HostingListScreen(
     LaunchedEffect(error) {
         error?.let {
             snackbar.showSnackbar(it)
-            viewModel.error.value = null
+            viewModel.error.compareAndSet(it, null)
         }
     }
 
@@ -132,7 +153,7 @@ fun HostingListScreen(
                 }
             }
             items(shown, key = { it.id }) { account ->
-                Card(onClick = { onEdit(account.id) }, modifier = Modifier.fillMaxWidth()) {
+                Card(onClick = { onFiles(account.id) }, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(account.name, style = MaterialTheme.typography.titleMedium)
@@ -140,6 +161,10 @@ fun HostingListScreen(
                             Text("${account.hostname}:${account.port}")
                             if (account.tag.isNotBlank()) {
                                 Text(account.tag, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Row {
+                                TextButton(onClick = { onFiles(account.id) }) { Text("Files") }
+                                TextButton(onClick = { viewModel.test(account) }) { Text("Test") }
                             }
                         }
                         IconButton(onClick = { onEdit(account.id) }) {

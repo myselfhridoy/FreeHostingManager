@@ -48,7 +48,6 @@ data class WebsiteEntity(
     val label: String,
 )
 
-/** Schema only in Phase 1; rows are written by the Phase 3 transfer queue. */
 @Entity(
     tableName = "transfers",
     foreignKeys = [
@@ -115,6 +114,27 @@ interface HostingDao {
 
     @Query("SELECT * FROM transfers ORDER BY createdAt DESC LIMIT 5")
     fun observeRecentTransfers(): Flow<List<TransferEntity>>
+
+    @Query("SELECT * FROM transfers ORDER BY createdAt DESC, id DESC")
+    fun observeTransfers(): Flow<List<TransferEntity>>
+
+    @Query("SELECT * FROM transfers WHERE id = :id")
+    suspend fun transfer(id: Long): TransferEntity?
+
+    @Insert
+    suspend fun insertTransfer(transfer: TransferEntity): Long
+
+    @Query("UPDATE transfers SET status = :status, progress = :progress WHERE id = :id")
+    suspend fun setTransfer(id: Long, status: String, progress: Int)
+
+    @Query("UPDATE transfers SET status = 'CANCELLED' WHERE id = :id AND status = 'QUEUED'")
+    suspend fun cancelQueuedTransfer(id: Long)
+
+    @Query("UPDATE transfers SET status = 'FAILED' WHERE status IN ('QUEUED', 'RUNNING')")
+    suspend fun markInterruptedTransfers()
+
+    @Query("DELETE FROM transfers WHERE status NOT IN ('QUEUED', 'RUNNING')")
+    suspend fun clearFinishedTransfers()
 
     @Query("SELECT * FROM activities ORDER BY timestamp DESC, id DESC LIMIT 500")
     fun observeActivities(): Flow<List<ActivityEntity>>
